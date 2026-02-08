@@ -1,98 +1,258 @@
-import { Image } from 'expo-image';
-import { Platform, StyleSheet } from 'react-native';
+import {
+  Button,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
 
-import { HelloWave } from '@/components/hello-wave';
-import ParallaxScrollView from '@/components/parallax-scroll-view';
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { Link } from 'expo-router';
+import Circom, {
+  CircomProof,
+  CircomProofLib,
+  CircomProofResult,
+  ProofLibOption,
+} from "circom-react-native";
+import { Asset } from "expo-asset";
+import * as FileSystem from "expo-file-system/legacy";
+import { useState } from "react";
 
 export default function HomeScreen() {
-  return (
-    <ParallaxScrollView
-      headerBackgroundColor={{ light: '#A1CEDC', dark: '#1D3D47' }}
-      headerImage={
-        <Image
-          source={require('@/assets/images/partial-react-logo.png')}
-          style={styles.reactLogo}
-        />
-      }>
-      <ThemedView style={styles.titleContainer}>
-        <ThemedText type="title">Welcome!</ThemedText>
-        <HelloWave />
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 1: Try it</ThemedText>
-        <ThemedText>
-          Edit <ThemedText type="defaultSemiBold">app/(tabs)/index.tsx</ThemedText> to see changes.
-          Press{' '}
-          <ThemedText type="defaultSemiBold">
-            {Platform.select({
-              ios: 'cmd + d',
-              android: 'cmd + m',
-              web: 'F12',
-            })}
-          </ThemedText>{' '}
-          to open developer tools.
-        </ThemedText>
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <Link href="/modal">
-          <Link.Trigger>
-            <ThemedText type="subtitle">Step 2: Explore</ThemedText>
-          </Link.Trigger>
-          <Link.Preview />
-          <Link.Menu>
-            <Link.MenuAction title="Action" icon="cube" onPress={() => alert('Action pressed')} />
-            <Link.MenuAction
-              title="Share"
-              icon="square.and.arrow.up"
-              onPress={() => alert('Share pressed')}
-            />
-            <Link.Menu title="More" icon="ellipsis">
-              <Link.MenuAction
-                title="Delete"
-                icon="trash"
-                destructive
-                onPress={() => alert('Delete pressed')}
-              />
-            </Link.Menu>
-          </Link.Menu>
-        </Link>
+    const [a, setA] = useState("3");
+    const [b, setB] = useState("4");
+    const [inputs, setInputs] = useState<string[]>([]);
+    const [proof, setProof] = useState<CircomProof>({
+        a: { x: "", y: "", z: "" },
+        b: { x: [], y: [], z: [] },
+        c: { x: "", y: "", z: "" },
+        protocol: "",
+        curve: "",
+    });
+    const [isValid, setIsValid] = useState<string>("");
 
-        <ThemedText>
-          {`Tap the Explore tab to learn more about what's included in this starter app.`}
-        </ThemedText>
-      </ThemedView>
-      <ThemedView style={styles.stepContainer}>
-        <ThemedText type="subtitle">Step 3: Get a fresh start</ThemedText>
-        <ThemedText>
-          {`When you're ready, run `}
-          <ThemedText type="defaultSemiBold">npm run reset-project</ThemedText> to get a fresh{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> directory. This will move the current{' '}
-          <ThemedText type="defaultSemiBold">app</ThemedText> to{' '}
-          <ThemedText type="defaultSemiBold">app-example</ThemedText>.
-        </ThemedText>
-      </ThemedView>
-    </ParallaxScrollView>
-  );
+    async function genProof(): Promise<void> {
+        const circuitInputs = {
+            a: [a],
+            b: [b],
+        };
+        if (Platform.OS === "android" || Platform.OS === "ios") {
+            const zkeyFileName = "multiplier2_final.zkey";
+            const graphFileName = "multiplier2.bin";
+            const zkeyAsset = Asset.fromModule(
+                require(`@/assets/keys/${zkeyFileName}`),
+            );
+            const graphAsset = Asset.fromModule(
+                require(`@/assets/keys/${graphFileName}`),
+            );
+            const zkeyFilePath = `${FileSystem.documentDirectory}${zkeyFileName}`;
+            const graphFilePath = `${FileSystem.documentDirectory}${graphFileName}`;
+            const zkeyFileInfo = await FileSystem.getInfoAsync(zkeyFilePath);
+            const graphFileInfo = await FileSystem.getInfoAsync(graphFilePath);
+            if (!zkeyFileInfo.exists) {
+                const zkeyFile = await zkeyAsset.downloadAsync();
+                if (zkeyFile.localUri === null) {
+                    throw new Error("Failed to download the file");
+                }
+                try {
+                    await FileSystem.moveAsync({
+                        from: zkeyFile.localUri,
+                        to: zkeyFilePath,
+                    });
+                } catch (error) {
+                    console.error("Error renaming the file:", error);
+                }
+            }
+
+            if (!graphFileInfo.exists) {
+                const graphFile = await graphAsset.downloadAsync();
+                if (graphFile.localUri === null) {
+                    throw new Error("Failed to download the file");
+                }
+                try {
+                    await FileSystem.moveAsync({
+                        from: graphFile.localUri,
+                        to: graphFilePath,
+                    });
+                } catch (error) {
+                    console.error("Error renaming the file:", error);
+                }
+            }
+
+            try {
+                // DO NOT change the proofLib if you don't build for rapidsnark
+                const res: CircomProofResult = await Circom.circomProve(
+                    graphFilePath.replace("file://", ""),
+                    JSON.stringify(circuitInputs),
+                    zkeyFilePath.replace("file://", ""),
+                );
+                setProof(res.proof);
+                setInputs(res.inputs);
+            } catch (error) {
+                console.error("Error generating proof:", error);
+            }
+        }
+    }
+
+    async function verifyProof(): Promise<void> {
+        if (Platform.OS === "web") {
+            setIsValid("not implemented");
+        } else if (Platform.OS === "android" || Platform.OS === "ios") {
+            const newFileName = "multiplier2_final.zkey";
+            const asset = Asset.fromModule(
+                require(`@/assets/keys/${newFileName}`),
+            );
+            const newFilePath = `${FileSystem.documentDirectory}${newFileName}`;
+            const fileInfo = await FileSystem.getInfoAsync(newFilePath);
+            if (!fileInfo.exists) {
+                const file = await asset.downloadAsync();
+                if (file.localUri === null) {
+                    throw new Error("Failed to download the file");
+                }
+                try {
+                    await FileSystem.moveAsync({
+                        from: file.localUri,
+                        to: newFilePath,
+                    });
+                } catch (error) {
+                    console.error("Error renaming the file:", error);
+                }
+            }
+
+            try {
+                const circomProofResult: CircomProofResult = {
+                    proof: proof,
+                    inputs: inputs,
+                };
+                // DO NOT change the proofLib if you don't build for rapidsnark
+                const proofLib: CircomProofLib = {
+                    proofLib: ProofLibOption.Arkworks,
+                };
+                const res: boolean = await Circom.verifyCircomProof(
+                    newFilePath.replace("file://", ""),
+                    circomProofResult,
+                    proofLib,
+                );
+                setIsValid(res.toString());
+            } catch (error) {
+                console.error("Error verifying proof:", error);
+            }
+        }
+    }
+
+    return (
+        <View style={styles.proofContainer} testID="proof-container">
+            <View style={styles.inputContainer}>
+                <Text style={styles.label}>a</Text>
+                <TextInput
+                    testID="input-a"
+                    style={styles.input}
+                    placeholder="Enter value for a"
+                    value={a}
+                    onChangeText={setA}
+                    keyboardType="numeric"
+                />
+            </View>
+            <View style={styles.inputContainer}>
+                <Text style={styles.label}>b</Text>
+                <TextInput
+                    testID="input-b"
+                    style={styles.input}
+                    placeholder="Enter value for b"
+                    value={b}
+                    onChangeText={setB}
+                    keyboardType="numeric"
+                />
+            </View>
+            <Button
+                testID="gen-proof-button"
+                title="Generate Circom Proof"
+                onPress={() => genProof()}
+            />
+            <Button
+                testID="verify-proof-button"
+                title="Verify Circom Proof"
+                onPress={() => verifyProof()}
+            />
+            <View style={styles.stepContainer}>
+                <Text>Proof is Valid:</Text>
+                <Text testID="valid-output" style={styles.output}>
+                    {isValid}
+                </Text>
+                <Text>Public Signals:</Text>
+                <ScrollView style={styles.outputScroll}>
+                    <Text testID="inputs-output" style={styles.output}>
+                        {JSON.stringify(inputs)}
+                    </Text>
+                </ScrollView>
+                <Text>Proof:</Text>
+                <ScrollView style={styles.outputScroll}>
+                    <Text testID="proof-output" style={styles.output}>
+                        {JSON.stringify(proof)}
+                    </Text>
+                </ScrollView>
+            </View>
+        </View>
+    );
 }
 
 const styles = StyleSheet.create({
-  titleContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  stepContainer: {
-    gap: 8,
-    marginBottom: 8,
-  },
-  reactLogo: {
-    height: 178,
-    width: 290,
-    bottom: 0,
-    left: 0,
-    position: 'absolute',
-  },
+    stepContainer: {
+        gap: 8,
+        marginBottom: 8,
+    },
+    input: {
+        height: 40,
+        borderColor: "gray",
+        borderWidth: 1,
+        flex: 1,
+        paddingHorizontal: 10,
+    },
+    inputContainer: {
+        flexDirection: "row",
+        alignItems: "center",
+        marginBottom: 10,
+    },
+    label: {
+        fontSize: 16,
+        marginRight: 10,
+    },
+    reactLogo: {
+        height: 178,
+        width: 290,
+        bottom: 0,
+        left: 0,
+        position: "absolute",
+    },
+    outputScroll: {
+        maxHeight: 150,
+        borderWidth: 1,
+        borderColor: "gray",
+        marginBottom: 10,
+    },
+    output: {
+        fontSize: 14,
+        padding: 10,
+    },
+    tabContainer: {
+        flexDirection: "row",
+        marginBottom: 20,
+    },
+    tab: {
+        flex: 1,
+        padding: 15,
+        alignItems: "center",
+        borderBottomWidth: 2,
+        borderBottomColor: "#ccc",
+    },
+    activeTab: {
+        borderBottomColor: "#A1CEDC",
+    },
+    tabText: {
+        fontSize: 16,
+        fontWeight: "500",
+    },
+    proofContainer: {
+        padding: 10,
+    },
 });
