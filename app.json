@@ -10,7 +10,7 @@
     "newArchEnabled": true,
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.vivi432.my-app"
+      "bundleIdentifier": "com.vivi432.myapp"
     },
     "android": {
       "adaptiveIcon": {
